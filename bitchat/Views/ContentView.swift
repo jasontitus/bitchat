@@ -1057,6 +1057,11 @@ struct ContentView: View {
                     onTripleTapPanic: { appChromeModel.requestPanicWipe() },
                     splitLayout: splitLayout
                 )
+                #if DEBUG
+                .safeAreaInset(edge: .bottom) {
+                    LocalSwarmProbeLauncher(appChromeModel: appChromeModel)
+                }
+                #endif
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
