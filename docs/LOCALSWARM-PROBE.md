@@ -1,0 +1,9 @@
+# LocalSwarm development probe
+
+Experimental branch, not a production private attachment feature. The engine is an independent Apache 2.0 Swift package in a sibling checkout named `localswarm`. Its source is not included here. It needs the hosting and cache changes at LocalSwarm commit `f97217081c0a16bca8f3c56dce863401c38de7bc` or a successor containing those fixes. This is a local development dependency; a clean checkout of this branch alone will not build. Keep upstream main independent. Preserve the engine LICENSE and NOTICE in any distribution.
+
+Build Debug on macOS or iOS, then Settings → Developer: LocalSwarm transport probe. On A, host a unique synthetic 16 MiB fixture. Share the displayed random 256-bit capability out of band with B. On B, paste the ticket, receive and verify; compare link kind, speed, and elapsed time. Grant Local Network permission, enable Wi-Fi and keep both devices awake. Neither Bluetooth messaging nor Nostr routing is changed.
+
+The debug probe uses protected QUIC, exact ticket and manifest validation, cache opt-out and diagnostics disabled. It does not import user files or send tickets in chat. Panic preparation stops the probe on a best-effort basis, not a proven quiescent shutdown. The engine still needs an awaitable receiving and teardown lifecycle, review of share-code failure counters, retained downloads/metadata and panic-wipe integration before private content. Production needs an authenticated, versioned private attachment offer/accept/cancel control protocol, encrypted randomized attachment envelopes and explicit user acceptance. Bonjour IDs/sizes remain observable.
+
+Tests: the original ticket codec passed a standalone Linux Swift test. The equivalent XCTest tests are included here but have not been run in the fork. Xcode compilation, on-device network transfers, BLE coexistence and panic tests are pending. No upstream PR until the dependency is publicly available and these checks pass.
