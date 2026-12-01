@@ -37,6 +37,12 @@
 	<string>public.app-category.social-networking</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>LocalSwarm developer probe discovers nearby test devices for local file transfers.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_localswarm._tcp</string>
+	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>bitchat uses Bluetooth to create a secure mesh network for chatting with nearby people.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
