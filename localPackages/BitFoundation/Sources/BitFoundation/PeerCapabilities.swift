@@ -40,6 +40,8 @@ public struct PeerCapabilities: OptionSet, Equatable, Hashable, Sendable {
     /// this bit; keep it decodable so the wire assignment is never reused.
     public static let nonDestructiveNoiseReplacement =
         PeerCapabilities(rawValue: 1 << 10)
+    /// Apple nearby single-file transfer: versioned Noise control + protected QUIC.
+    public static let nearbyFileTransfer = PeerCapabilities(rawValue: 1 << 11)
 
     /// Minimal little-endian byte encoding; always at least one byte so an
     /// empty set is distinguishable from an absent TLV.

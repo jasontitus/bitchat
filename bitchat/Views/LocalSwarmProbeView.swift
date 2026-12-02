@@ -23,8 +23,7 @@ final class LocalSwarmProbeModel: ObservableObject {
 
     init() {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("bitchat-localswarm-probe-\(UUID().uuidString)", isDirectory: true)
-        // Disable diagnostic logging even in Debug. This app has no other
-        // LocalSwarm consumers; do not re-enable while queued I/O may remain.
+        // Keep diagnostic logging disabled across all users of the engine.
         SwarmDiagnostics.enabled = false
         manager = SwarmManager(transport: .quic,
                                downloadDirectory: root.appendingPathComponent("incoming", isDirectory: true),
@@ -55,15 +54,11 @@ final class LocalSwarmProbeModel: ObservableObject {
             fail("Could not create test fixture.")
             return
         }
-        let engine = manager
-        manager.hostFiles(at: [source], name: "Bitchat transport probe", pin: secret, completion: { [weak self, engine] manifest in
-            guard let self, self.phase == .preparing else {
-                engine.stopHosting(swarmID: manifest.swarmID)
-                SwarmManager.forgetShareCode(swarmID: manifest.swarmID, code: secret)
-                return
-            }
+        manager.hostFiles(at: [source], name: "Bitchat transport probe", pin: secret, completion: { [weak self] manifest in
+            // stopHosting() invalidates pending preparations before they can advertise.
+            guard let self else { return }
             guard let ticket = LocalSwarmProbeTicket(swarmID: manifest.swarmID, secret: secret, bytes: manifest.totalBytes) else {
-                engine.stopHosting(swarmID: manifest.swarmID)
+                self.manager.stopHosting(swarmID: manifest.swarmID)
                 SwarmManager.forgetShareCode(swarmID: manifest.swarmID, code: secret)
                 self.fail("Unexpected test manifest.")
                 return
@@ -211,7 +206,7 @@ private struct LocalSwarmProbeControls: View {
     var body: some View {
         Form {
             Section("Development only") {
-                Text("Synthetic data only. No chat attachment integration yet. Do not use for sensitive files or as a privacy guarantee.")
+                Text("Synthetic transport test only. To share your own files, use a nearby private chat.")
                     .font(.footnote)
                 Text(model.status)
                 if engine.localNetworkDenied { Text("Allow Local Network access in System Settings.") }

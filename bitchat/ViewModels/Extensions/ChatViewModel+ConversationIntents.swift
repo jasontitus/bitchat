@@ -72,6 +72,7 @@ extension ChatViewModel {
     /// Empties the peer's chat but keeps the conversation alive (`/clear`).
     @MainActor
     func clearPrivateChat(_ peerID: PeerID) {
+        NearbyFileTransfers.shared.cancel(for: peerID)
         let sourceConversationID = ConversationID.directPeer(peerID)
         // An active live-voice row owns an open FileHandle and may be
         // republished as frames/final media arrive. Treat it like an in-flight

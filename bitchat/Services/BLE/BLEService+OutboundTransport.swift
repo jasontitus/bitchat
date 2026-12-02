@@ -192,13 +192,13 @@ extension BLEService {
 
         if let peripheralMaxLen = directPeripheralState?.peripheral.maximumWriteValueLength(for: .withoutResponse),
            data.count > peripheralMaxLen {
-            let chunk = BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: peripheralMaxLen)
+            let chunk = BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: peripheralMaxLen, routeHops: packet.route?.count ?? 0)
             sendFragmentedPacket(packet, pad: pad, maxChunk: chunk, directedOnlyPeer: linkTargetPeerID)
             return
         }
         if let centralMaxLen = recipientCentral?.maximumUpdateValueLength,
            data.count > centralMaxLen {
-            let chunk = BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: centralMaxLen)
+            let chunk = BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: centralMaxLen, routeHops: packet.route?.count ?? 0)
             sendFragmentedPacket(packet, pad: pad, maxChunk: chunk, directedOnlyPeer: linkTargetPeerID)
             return
         }
@@ -319,7 +319,11 @@ extension BLEService {
         guard !eligible.isEmpty else { return false }
 
         let accept = { [self] in
-            if peripheralManager?.updateValue(data, for: characteristic, onSubscribedCentrals: eligible) == true {
+            guard let peripheralManager, eligible.allSatisfy({ central in
+                data.count <= central.maximumUpdateValueLength
+                    && linkStateStore.subscribedCentrals.contains { $0.identifier == central.identifier }
+            }) else { return false }
+            if peripheralManager.updateValue(data, for: characteristic, onSubscribedCentrals: eligible) {
                 return true
             }
             return enqueuePendingNotificationIfAccepted(
@@ -330,6 +334,46 @@ extension BLEService {
         }
         // queue-contract-ok: engine → bleQueue is the sanctioned sync direction.
         return bleQueue.sync(execute: accept)
+    }
+
+    /// The final XX response is smaller than message 2. If this exact
+    /// bound link cannot admit it, the normal handshake transport still
+    /// runs (e.g. for a routed session). Engine-confined.
+    func replyOnHandshakeIngress(_ response: BitchatPacket, link: BLEIngressLinkID) -> Bool {
+        guard !isPanicSuspended, let peer = PeerID(hexData: response.recipientID),
+              linkBindings.boundPeer(for: link) == peer else { return false }
+
+        func send(limit: Int, admit: (Data) -> Bool) -> Bool {
+            guard let data = response.toBinaryData(padding: true) else { return false }
+            if data.count <= limit { return admit(data) }
+            guard let compact = response.toBinaryData(padding: false) else { return false }
+            if compact.count <= limit { return admit(compact) }
+            guard let plan = BLEOutboundFragmentPlanner.makePlan(packet: response, pad: false,
+                maxChunk: BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: limit), directedPeer: peer,
+                defaultChunkSize: defaultFragmentSize, bleMaxMTU: bleMaxMTU) else { return false }
+            return plan.fragmentPackets.allSatisfy { fragment in
+                guard let frame = fragment.toBinaryData(padding: false), frame.count <= limit else { return false }
+                return admit(frame)
+            }
+        }
+        switch link {
+        case .peripheral(let id):
+            guard let state = readLinkState({ $0.state(forPeripheralID: id) }), state.isConnected,
+                  let characteristic = state.characteristic else { return false }
+            return send(limit: state.peripheral.maximumWriteValueLength(for: .withoutResponse)) { data in
+                writeOrEnqueueIfAccepted(data, to: state.peripheral, characteristic: characteristic,
+                                         priority: .high, requiredAuthenticatedPeer: nil)
+            }
+        case .central(let id):
+            let (central, characteristic) = readLinkState { store in
+                (store.subscribedCentrals.first { $0.identifier.uuidString == id }, self.characteristic)
+            }
+            guard let central, let characteristic else { return false }
+            return send(limit: central.maximumUpdateValueLength) { data in
+                notifyOrEnqueueIfAccepted(data: data, centrals: [central], characteristic: characteristic,
+                                          context: "handshake", requiredAuthenticatedPeer: nil)
+            }
+        }
     }
 
     private func notifyOrEnqueueOnBLEQueue(
@@ -366,11 +410,13 @@ extension BLEService {
         directedOnlyPeer: PeerID?,
         requireDirectPeerLink: Bool = false,
         requireNoiseAuthenticatedPeerLink: Bool = false,
+        requireImmediateAdmission: Bool = false,
         precomputedMessageID: String? = nil,
         extraExcludedPeerID: PeerID? = nil,
         spoolEnqueuedAt: Date? = nil
     ) -> Bool {
         guard !isPanicSuspended else { return false }
+        let mustAdmit = requireImmediateAdmission || requireDirectPeerLink || requireNoiseAuthenticatedPeerLink
 
         let allLinks = snapshotAllLinks()
         let states = allLinks.peripheralStates
@@ -387,7 +433,7 @@ extension BLEService {
         // binding dictionaries, and fanout planning; delegate the spooling
         // decision to the planner so both paths share the exact same rule.
         if connectedStates.isEmpty && subscribedCentrals.isEmpty {
-            if !requireNoiseAuthenticatedPeerLink {
+            if !mustAdmit {
                 let directedPeerHint = BLEOutboundLinkPlanner.directedPeerHint(for: packet, explicitPeer: directedOnlyPeer)
                 let emptySelection = BLEFanoutSelection(peripheralIDs: [], centralIDs: [])
                 if let only = directedPeerHint,
@@ -474,12 +520,13 @@ extension BLEService {
                 maxChunk: chunk,
                 directedOnlyPeer: directedOnlyPeer,
                 requireDirectPeerLink: requireDirectPeerLink || requireNoiseAuthenticatedPeerLink,
-                requireNoiseAuthenticatedPeerLink: requireNoiseAuthenticatedPeerLink
+                requireNoiseAuthenticatedPeerLink: requireNoiseAuthenticatedPeerLink,
+                requireImmediateAdmission: mustAdmit
             )
         }
 
         // If directed and we currently have no links to forward on, spool for a short window
-        if let only = plan.directedPeerHint,
+        if !mustAdmit, let only = plan.directedPeerHint,
            plan.shouldSpoolDirectedPacket {
             spoolDirectedPacket(
                 packet,
@@ -497,7 +544,7 @@ extension BLEService {
             let pid = s.peripheral.identifier.uuidString
             guard plan.selectedLinks.peripheralIDs.contains(pid) else { continue }
             if let ch = s.characteristic {
-                if requireDirectPeerLink || requireNoiseAuthenticatedPeerLink {
+                if mustAdmit {
                     acceptedByPhysicalLink = writeOrEnqueueIfAccepted(
                         data,
                         to: s.peripheral,
@@ -514,7 +561,7 @@ extension BLEService {
         if let ch = localCharacteristic {
             let targets = subscribedCentrals.filter { plan.selectedLinks.centralIDs.contains($0.identifier.uuidString) }
             if !targets.isEmpty {
-                if requireDirectPeerLink || requireNoiseAuthenticatedPeerLink {
+                if mustAdmit {
                     acceptedByPhysicalLink = notifyOrEnqueueIfAccepted(
                         data: data,
                         centrals: targets,
@@ -533,7 +580,7 @@ extension BLEService {
                 }
             }
         }
-        if requireDirectPeerLink || requireNoiseAuthenticatedPeerLink { return acceptedByPhysicalLink }
+        if mustAdmit { return acceptedByPhysicalLink }
         return !plan.selectedLinks.peripheralIDs.isEmpty || !plan.selectedLinks.centralIDs.isEmpty
     }
 
@@ -543,7 +590,8 @@ extension BLEService {
         _ packet: BitchatPacket,
         to peerID: PeerID,
         requireDirectPeerLink: Bool = false,
-        requireNoiseAuthenticatedPeerLink: Bool = false
+        requireNoiseAuthenticatedPeerLink: Bool = false,
+        requireImmediateAdmission: Bool = false
     ) -> Bool {
         #if DEBUG
         _test_onOutboundPacket?(packet)
@@ -555,7 +603,8 @@ extension BLEService {
             pad: false,
             directedOnlyPeer: peerID,
             requireDirectPeerLink: requireDirectPeerLink,
-            requireNoiseAuthenticatedPeerLink: requireNoiseAuthenticatedPeerLink
+            requireNoiseAuthenticatedPeerLink: requireNoiseAuthenticatedPeerLink,
+            requireImmediateAdmission: requireImmediateAdmission
         )
     }
 

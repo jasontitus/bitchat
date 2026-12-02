@@ -91,6 +91,7 @@ struct ContentPrivateChatSheetView: View {
 
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
+                        nearbyFileControls
                         privacyCaption
                         privateComposer
                     }
@@ -101,6 +102,7 @@ struct ContentPrivateChatSheetView: View {
                     privateHeaderBar
                     privateSearchBar
                     privateTimelineList
+                    nearbyFileControls
                     privacyCaption
                     privateComposer
                 }
@@ -345,6 +347,16 @@ struct ContentPrivateChatSheetView: View {
             #else
             list
             #endif
+        }
+    }
+
+    @ViewBuilder
+    private var nearbyFileControls: some View {
+        if let peer = privateConversationModel.selectedPeerID,
+           (peer.prefix == .empty || peer.prefix == .noise || peer.prefix == .mesh),
+           (peer.isShort || peer.isNoiseKeyHex) {
+            NearbyFileTransferView(selected: peer, currentSelection: { privateConversationModel.selectedPeerID })
+                .id(peer)
         }
     }
 

@@ -38,8 +38,8 @@ struct BLENoisePacketHandlerEnvironment {
     let isAwaitingResponderHandshakeCompletion: (PeerID) -> Bool
     /// Initiates a fresh Noise handshake with the peer (crypto + send).
     let initiateHandshake: (PeerID) -> Void
-    /// Broadcasts a packet on the mesh (caller is already on the message queue).
-    let broadcastPacket: (BitchatPacket) -> Void
+    /// Returns an XX response, preferring the authenticated ingress for the final leg.
+    let sendHandshakeResponse: (_ response: BitchatPacket, _ authenticatedIngress: BLEIngressLinkID?) -> Void
     /// Updates the registry last-seen timestamp for the peer (async barrier write).
     let updatePeerLastSeen: (PeerID) -> Void
     /// Decrypts an encrypted payload from the peer (crypto).
@@ -53,6 +53,7 @@ struct BLENoisePacketHandlerEnvironment {
         _ payload: Data,
         _ sessionGeneration: UUID
     ) -> Void
+    let handleNearbyFileControl: (PeerID, NearbyFileControl, UUID) -> Void
     /// Delivers `.noisePayloadReceived` to the UI as one main-actor hop.
     let deliverNoisePayload: (
         _ peerID: PeerID,
@@ -103,7 +104,8 @@ final class BLENoisePacketHandler {
 
     func handleHandshakeWithResult(
         _ packet: BitchatPacket,
-        from peerID: PeerID
+        from peerID: PeerID,
+        directIngress: BLEIngressLinkID? = nil
     ) -> BLENoiseHandshakeHandlingResult {
         let env = environment
         // Use NoiseEncryptionService for handshake processing
@@ -125,8 +127,7 @@ final class BLENoisePacketHandler {
                         signature: nil,
                         ttl: env.messageTTL
                     )
-                    // We're on messageQueue from delegate callback
-                    env.broadcastPacket(responsePacket)
+                    env.sendHandshakeResponse(responsePacket, result.didEstablishAuthenticatedSession ? directIngress : nil)
                 }
 
                 // The serialized authentication callback installs transport
@@ -174,8 +175,8 @@ final class BLENoisePacketHandler {
         )
     }
 
-    func handleEncrypted(_ packet: BitchatPacket, from peerID: PeerID) {
-        handleEncrypted(packet, from: peerID, isDeferredRetry: false)
+    func handleEncrypted(_ packet: BitchatPacket, from peerID: PeerID, directNoiseIngress: Bool = false) {
+        handleEncrypted(packet, from: peerID, isDeferredRetry: false, directNoiseIngress: directNoiseIngress)
     }
 
     /// Called by the transport's serialized authentication callback after it
@@ -197,7 +198,8 @@ final class BLENoisePacketHandler {
     private func handleEncrypted(
         _ packet: BitchatPacket,
         from peerID: PeerID,
-        isDeferredRetry: Bool
+        isDeferredRetry: Bool,
+        directNoiseIngress: Bool
     ) {
         let env = environment
         guard let recipientID = PeerID(hexData: packet.recipientID) else {
@@ -241,6 +243,13 @@ final class BLENoisePacketHandler {
                     Data(payloadData),
                     decryption.sessionGeneration
                 )
+                return
+            }
+            if noisePayloadType == .nearbyFileControl {
+                if let control = NearbyFileControl(data: payloadData),
+                   !control.requiresDirectLink || directNoiseIngress {
+                    env.handleNearbyFileControl(peerID, control, decryption.sessionGeneration)
+                }
                 return
             }
 
@@ -422,7 +431,7 @@ final class BLENoisePacketHandler {
             category: .noise
         )
         for item in deferred {
-            handleEncrypted(item.packet, from: peerID, isDeferredRetry: true)
+            handleEncrypted(item.packet, from: peerID, isDeferredRetry: true, directNoiseIngress: false)
         }
     }
 

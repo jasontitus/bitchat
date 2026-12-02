@@ -1312,12 +1312,15 @@ final class NoiseSessionManager {
     func withCurrentSessionGeneration<Result>(
         for peerID: PeerID,
         expected: UUID,
+        matchingRemoteStaticKey: Data? = nil,
         _ body: () -> Result
     ) -> Result? {
         managerQueue.sync {
             guard let slot = slots[peerID],
                   slot.session?.isEstablished() == true,
                   slot.generation == expected else { return nil }
+            if let matchingRemoteStaticKey,
+               slot.session?.getRemoteStaticPublicKey()?.rawRepresentation != matchingRemoteStaticKey { return nil }
             return body()
         }
     }

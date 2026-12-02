@@ -363,6 +363,7 @@ extension BLEService {
         let accept = { [self] in
             guard let state = linkStateStore.state(forPeripheralID: uuid),
                   state.isConnected,
+                  data.count <= peripheral.maximumWriteValueLength(for: .withoutResponse),
                   state.characteristic?.uuid == characteristic.uuid else {
                 return false
             }
@@ -862,13 +863,31 @@ extension BLEService {
             return
         }
 
-        handleReceivedPacket(packet, from: context.receivedFromPeerID, precomputedMessageID: messageID)
+        // Capture the exact physical ingress BEFORE the queued Noise hop.
+        // Neither TTL nor a peer-level session alone proves a direct handoff.
+        var directNoise: BLEIngressLinkID?
+        let innerType = packet.type == MessageType.fragment.rawValue
+            ? BLEFragmentHeader.originalType(in: packet.payload) : packet.type
+        if !packet.isRSR, packet.route?.isEmpty != false, packet.recipientID == myPeerIDData,
+           linkBindings.boundPeer(for: link) == claimedSenderID {
+            if innerType == MessageType.noiseEncrypted.rawValue, packet.ttl == 0,
+               linkAuth.isAuthenticated(link, for: claimedSenderID) {
+                directNoise = link
+            } else if innerType == MessageType.noiseHandshake.rawValue, packet.ttl == messageTTL {
+                // Candidate only. Nothing marks this link authenticated until
+                // the exact reassembled XX message proves the peer's identity.
+                directNoise = link
+            }
+        }
+        handleReceivedPacket(packet, from: context.receivedFromPeerID, precomputedMessageID: messageID,
+                             directNoiseIngress: directNoise)
     }
 
     func handleReceivedPacket(
         _ packet: BitchatPacket,
         from peerID: PeerID,
-        precomputedMessageID: String? = nil
+        precomputedMessageID: String? = nil,
+        directNoiseIngress: BLEIngressLinkID? = nil
     ) {
         let isNoisePacket = packet.type == MessageType.noiseHandshake.rawValue
             || packet.type == MessageType.noiseEncrypted.rawValue
@@ -892,7 +911,8 @@ extension BLEService {
                 #if DEBUG
                 self._test_onReceivePacketHandoff?()
                 #endif
-                self.handleReceivedPacketOnQueue(packet, from: peerID, precomputedMessageID: precomputedMessageID)
+                self.handleReceivedPacketOnQueue(packet, from: peerID, precomputedMessageID: precomputedMessageID,
+                                                 directNoiseIngress: directNoiseIngress)
             }
             return
         }
@@ -909,17 +929,20 @@ extension BLEService {
                       ) else {
                     return
                 }
-                self.handleReceivedPacketOnQueue(packet, from: peerID, precomputedMessageID: precomputedMessageID)
+                self.handleReceivedPacketOnQueue(packet, from: peerID, precomputedMessageID: precomputedMessageID,
+                                                 directNoiseIngress: directNoiseIngress)
             }
         } else {
-            handleReceivedPacketOnQueue(packet, from: peerID, precomputedMessageID: precomputedMessageID)
+            handleReceivedPacketOnQueue(packet, from: peerID, precomputedMessageID: precomputedMessageID,
+                                        directNoiseIngress: directNoiseIngress)
         }
     }
 
     func handleReceivedPacketOnQueue(
         _ packet: BitchatPacket,
         from peerID: PeerID,
-        precomputedMessageID: String? = nil
+        precomputedMessageID: String?,
+        directNoiseIngress: BLEIngressLinkID?
     ) {
         let context = BLEReceivePipeline.context(
             for: packet,
@@ -991,13 +1014,16 @@ extension BLEService {
             handleRequestSync(packet, from: senderID)
             
         case .noiseHandshake:
-            handleNoiseHandshake(packet, from: senderID)
+            handleNoiseHandshake(packet, from: senderID, directIngress: directNoiseIngress)
             
         case .noiseEncrypted:
-            handleNoiseEncrypted(packet, from: senderID)
+            let stillDirect = directNoiseIngress.map { link in
+                linkBindings.boundPeer(for: link) == senderID && linkAuth.isAuthenticated(link, for: senderID)
+            } ?? false
+            noisePacketHandler.handleEncrypted(packet, from: senderID, directNoiseIngress: stillDirect)
             
         case .fragment:
-            guard handleFragment(packet, from: senderID, receivedFrom: peerID) else { return }
+            guard handleFragment(packet, from: senderID, receivedFrom: peerID, directNoiseIngress: directNoiseIngress) else { return }
             
         case .fileTransfer:
             // Broadcast files that fail sender authentication must not spread

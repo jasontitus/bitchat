@@ -28,6 +28,7 @@ This project is released into the public domain. See the [LICENSE](LICENSE) file
 - **Decentralized Mesh Network**: Automatic peer discovery and multi-hop message relay over Bluetooth LE
 - **Privacy First**: No accounts, no phone numbers, no servers. Note that the mesh does use a persistent per-device identifier derived from your identity key — see [the whitepaper](WHITEPAPER.md) on identity and metadata for what a nearby radio can observe
 - **Private Message End-to-End Encryption**: [Noise Protocol](https://noiseprotocol.org) for mesh (with one-time prekeys for forward-secret courier mail), and NIP-17 / NIP-44 v2 / NIP-59 (plus legacy `v2:` fallback) over Nostr
+- **Nearby file sharing**: In a one-to-one mesh chat, choose a file to offer. The other person can accept, verify and save it, or decline without downloading. Keep both devices awake and within Bluetooth range. A local Wi-Fi connection with Local Network permission is faster, but two updated devices can transfer directly over Bluetooth without shared Wi-Fi or internet. Nearby observers can still see transfer activity and approximate size.
 - **IRC-Style Commands**: Familiar `/slap`, `/msg`, `/who` style interface
 - **Universal App**: Native support for iOS and macOS
 - **Emergency Wipe**: Triple-tap to instantly clear all data

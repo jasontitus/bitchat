@@ -12,7 +12,7 @@ struct BLEFragmentHandlerTests {
         var trackedPackets: [BitchatPacket] = []
         var appendedHeaders: [BLEFragmentHeader] = []
         var ingressChecks: [(packet: BitchatPacket, innerSender: PeerID)] = []
-        var reinjectedPackets: [(packet: BitchatPacket, from: PeerID)] = []
+        var reinjectedPackets: [(packet: BitchatPacket, from: PeerID, directNoiseIngress: BLEIngressLinkID?)] = []
     }
 
     private let localPeerID = PeerID(str: "0102030405060708")
@@ -32,8 +32,8 @@ struct BLEFragmentHandlerTests {
                 recorder.ingressChecks.append((packet, innerSender))
                 return recorder.accepted
             },
-            processReassembledPacket: { packet, from in
-                recorder.reinjectedPackets.append((packet, from))
+            processReassembledPacket: { packet, from, directNoise in
+                recorder.reinjectedPackets.append((packet, from, directNoise))
             }
         )
         return BLEFragmentHandler(environment: environment)
@@ -143,6 +143,44 @@ struct BLEFragmentHandlerTests {
         #expect(reinjected?.packet.payload == Data("hello".utf8))
         // Reassembled packets must re-enter the pipeline with TTL zeroed.
         #expect(reinjected?.packet.ttl == 0)
+    }
+
+    @Test func linkLocalNoiseNeedsAuthenticatedIngressOnEveryFragment() throws {
+        let chunkBytes = Data((0..<2_075).map { UInt8(truncatingIfNeeded: $0) })
+        let link = BLEIngressLinkID.central("direct")
+        let mtu = 96
+        let sender = try #require(Data(hexString: remotePeerID.id))
+        let cases: [(MessageType, UInt8, UInt8)] = [
+            (.noiseEncrypted, 0, 0), (.noiseEncrypted, 0, 1),
+            (.noiseHandshake, TransportConfig.messageTTLDefault, TransportConfig.messageTTLDefault),
+            (.noiseHandshake, TransportConfig.messageTTLDefault, 0)
+        ]
+        for (type, directTTL, originalTTL) in cases {
+            let bytes = type == .noiseEncrypted ? chunkBytes : Data(chunkBytes.prefix(256))
+            let packet = BitchatPacket(type: type.rawValue, senderID: sender,
+                                       recipientID: Data(hexString: localPeerID.id), timestamp: 900_000,
+                                       payload: bytes, signature: nil, ttl: originalTTL)
+            let plan = try #require(BLEOutboundFragmentPlanner.makePlan(packet: packet, pad: false,
+                maxChunk: BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: mtu), directedPeer: localPeerID,
+                defaultChunkSize: 128, bleMaxMTU: 512))
+            #expect(plan.totalFragments > 2)
+            for otherIngress: BLEIngressLinkID? in [link, nil, .peripheral("other")] {
+                var assembly = BLEFragmentAssemblyBuffer()
+                let recorder = Recorder()
+                recorder.appendResult = { assembly.append($0, maxInFlightAssemblies: 8) }
+                let handler = makeHandler(recorder: recorder)
+                for (index, outer) in plan.fragmentPackets.enumerated() {
+                    let frame = try #require(outer.toBinaryData(padding: false))
+                    #expect(frame.count <= mtu)
+                    var fragment = outer
+                    fragment.ttl = directTTL
+                    handler.handle(fragment, from: remotePeerID, directNoiseIngress: index == 1 ? otherIngress : link)
+                }
+                let received = try #require(recorder.reinjectedPackets.first)
+                #expect(received.packet.payload == bytes)
+                #expect(received.directNoiseIngress == (originalTTL == directTTL && otherIngress == link ? link : nil))
+            }
+        }
     }
 
     @Test

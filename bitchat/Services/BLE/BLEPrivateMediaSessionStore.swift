@@ -3,6 +3,7 @@ import Foundation
 
 struct BLEAuthenticatedPeerStateObservation {
     let fingerprint: String
+    let noisePublicKey: Data
     let sessionGeneration: UUID
     let capabilities: PeerCapabilities
 }
@@ -186,6 +187,7 @@ final class BLEPrivateMediaSessionStore: @unchecked Sendable {
     func applyAuthenticatedPeerState(
         for peerID: PeerID,
         fingerprint: String,
+        noisePublicKey: Data,
         generation: UUID,
         capabilities: PeerCapabilities
     ) -> [@MainActor (PrivateMediaSendPolicy) -> Void]? {
@@ -193,6 +195,7 @@ final class BLEPrivateMediaSessionStore: @unchecked Sendable {
             guard var state = peers[peerID], state.sessionGeneration == generation else { return nil }
             state.authenticatedState = BLEAuthenticatedPeerStateObservation(
                 fingerprint: fingerprint,
+                noisePublicKey: noisePublicKey,
                 sessionGeneration: generation,
                 capabilities: capabilities
             )

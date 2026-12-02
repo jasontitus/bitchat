@@ -63,7 +63,7 @@ enum BLEOutboundLinkPlanner {
             if let minLimit, dataCount > minLimit {
                 return BLEOutboundLinkPlan(
                     directedPeerHint: directedPeerHint,
-                    fragmentChunkSize: BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: minLimit),
+                    fragmentChunkSize: BLEOutboundPacketPolicy.fragmentChunkSize(forLinkLimit: minLimit, routeHops: packet.route?.count ?? 0),
                     selectedLinks: selectedLinks,
                     shouldSpoolDirectedPacket: false
                 )

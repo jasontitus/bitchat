@@ -9,6 +9,8 @@ struct BLEOutboundFragmentTransferRequest {
     let transferId: String?
     let requireDirectPeerLink: Bool
     let requireNoiseAuthenticatedPeerLink: Bool
+    /// Admit every fragment on live links now or report failure (no delayed train).
+    let requireImmediateAdmission: Bool
     let resolvedTransferId: String?
     /// Content identity independent of the caller-chosen transfer ID: the
     /// same file resent through another path (gossip-sync replay, retry)
@@ -22,7 +24,8 @@ struct BLEOutboundFragmentTransferRequest {
         directedPeer: PeerID?,
         transferId: String?,
         requireDirectPeerLink: Bool = false,
-        requireNoiseAuthenticatedPeerLink: Bool = false
+        requireNoiseAuthenticatedPeerLink: Bool = false,
+        requireImmediateAdmission: Bool = false
     ) {
         self.packet = packet
         self.pad = pad
@@ -31,6 +34,7 @@ struct BLEOutboundFragmentTransferRequest {
         self.transferId = transferId
         self.requireDirectPeerLink = requireDirectPeerLink
         self.requireNoiseAuthenticatedPeerLink = requireNoiseAuthenticatedPeerLink
+        self.requireImmediateAdmission = requireImmediateAdmission || requireDirectPeerLink || requireNoiseAuthenticatedPeerLink
         let payloadHash: String? = packet.type == MessageType.fileTransfer.rawValue
             ? packet.payload.sha256Hex()
             : nil
@@ -48,7 +52,7 @@ struct BLEOutboundFragmentTransferScheduler {
     enum SubmitResult {
         case start(request: BLEOutboundFragmentTransferRequest, reservedTransferId: String?)
         case queued(request: BLEOutboundFragmentTransferRequest, transferId: String?, position: QueuePosition)
-        /// Strict direct-link requests are transactional: returning false to
+        /// Immediate-admission requests are transactional: returning false to
         /// their durable owner must mean no process-local copy remains that
         /// can transmit later. They are therefore start-or-reject, never
         /// admitted to `pendingTransfers`.
@@ -136,7 +140,7 @@ struct BLEOutboundFragmentTransferScheduler {
         }
 
         guard activeTransfers.count < maxConcurrentTransfers else {
-            if request.requireDirectPeerLink {
+            if request.requireImmediateAdmission {
                 return .rejectedStrict(request: request, transferId: transferId)
             }
             pendingTransfers.append(request)
@@ -144,7 +148,7 @@ struct BLEOutboundFragmentTransferScheduler {
         }
 
         guard activeTransfers[transferId] == nil else {
-            if request.requireDirectPeerLink {
+            if request.requireImmediateAdmission {
                 return .rejectedStrict(request: request, transferId: transferId)
             }
             pendingTransfers.insert(request, at: 0)

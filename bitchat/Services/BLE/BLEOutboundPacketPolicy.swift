@@ -2,7 +2,8 @@ import BitFoundation
 import Foundation
 
 enum BLEOutboundPacketPolicy {
-    private static let fragmentFrameOverhead = 13 + 8 + 8 + 13
+    private static let fragmentFrameOverhead = BinaryProtocol.v1HeaderSize
+        + BinaryProtocol.senderIDSize + BinaryProtocol.recipientIDSize + 13
 
     static func messageID(for packet: BitchatPacket) -> String {
         BLEIngressLinkRegistry.messageID(for: packet)
@@ -47,8 +48,10 @@ enum BLEOutboundPacketPolicy {
         }
     }
 
-    static func fragmentChunkSize(forLinkLimit limit: Int) -> Int {
-        max(64, limit - fragmentFrameOverhead)
+    static func fragmentChunkSize(forLinkLimit limit: Int, routeHops: Int = 0) -> Int {
+        // Routed fragments add a v2 length field (+2), hop count and hop IDs.
+        let routeOverhead = routeHops == 0 ? 0 : 3 + routeHops * BinaryProtocol.senderIDSize
+        return max(0, limit - fragmentFrameOverhead - routeOverhead)
     }
 
     private static func fragmentTotalCount(from payload: Data) -> Int {

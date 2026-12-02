@@ -7,6 +7,7 @@ struct BLEFragmentKey: Hashable, Equatable {
 }
 
 struct BLEFragmentHeader: Equatable {
+    static let maxFragments = 10_000
     let key: BLEFragmentKey
     let index: Int
     let total: Int
@@ -15,6 +16,8 @@ struct BLEFragmentHeader: Equatable {
     let isBroadcastFragment: Bool
     let isRSR: Bool
     let rsrResponder: PeerID?
+    // Receive-side metadata only, never decoded from wire flags.
+    var directNoiseIngress: BLEIngressLinkID?
 
     var idLogString: String {
         String(format: "%016llx", key.id)
@@ -63,7 +66,7 @@ struct BLEFragmentHeader: Equatable {
         let index = Int((UInt16(packet.payload[start + 8]) << 8) | UInt16(packet.payload[start + 9]))
         let total = Int((UInt16(packet.payload[start + 10]) << 8) | UInt16(packet.payload[start + 11]))
 
-        guard total > 0 && total <= 10_000 && index >= 0 && index < total else {
+        guard total > 0 && total <= Self.maxFragments && index >= 0 && index < total else {
             return nil
         }
 
@@ -105,6 +108,7 @@ struct BLEFragmentAssemblyBuffer {
         var totalBytes: Int = 0
         var hasRSRFragment: Bool = false
         var rsrResponder: PeerID? = nil
+        var directNoiseIngress: BLEIngressLinkID?
         /// Sparse chunk storage prevents a single forged fragment with `total = 10_000`
         /// from pre-allocating a 160 KiB array on arrival.
         var chunks: [Int: Data]
@@ -177,6 +181,7 @@ struct BLEFragmentAssemblyBuffer {
                 lastFragmentAt: now,
                 hasRSRFragment: header.isRSR,
                 rsrResponder: header.rsrResponder,
+                directNoiseIngress: header.directNoiseIngress,
                 chunks: [:],
                 receivedCount: 0
             )
@@ -198,6 +203,7 @@ struct BLEFragmentAssemblyBuffer {
         }
         assembly.chunks[header.index] = header.fragmentData
         assembly.totalBytes = projectedSize
+        if assembly.directNoiseIngress != header.directNoiseIngress { assembly.directNoiseIngress = nil }
         if header.isRSR {
             assembly.hasRSRFragment = true
             if let responder = header.rsrResponder {
@@ -228,7 +234,7 @@ struct BLEFragmentAssemblyBuffer {
             reassembled.append(fragment)
         }
 
-        let completedHeader = BLEFragmentHeader(
+        var completedHeader = BLEFragmentHeader(
             key: header.key,
             index: header.index,
             total: header.total,
@@ -238,6 +244,7 @@ struct BLEFragmentAssemblyBuffer {
             isRSR: assembly.hasRSRFragment || header.isRSR,
             rsrResponder: header.rsrResponder ?? assembly.rsrResponder
         )
+        completedHeader.directNoiseIngress = assembly.directNoiseIngress
 
         return .complete(header: completedHeader, reassembledData: reassembled, started: started)
     }

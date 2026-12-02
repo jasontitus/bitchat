@@ -60,7 +60,7 @@ struct PacketPayloadCapInteropTests {
         let packet = makePacket(type: .fileTransfer, payload: inner, version: 2)
 
         // 469 B: Android's MAX_FRAGMENT_SIZE and the iOS default chunk.
-        // 482 B: the largest iOS chunk, from a 524-byte BLE link limit.
+        // The negotiated chunk for a 524-byte BLE link limit.
         // 500 B: the chunk both platforms used before mid-2025.
         let chunkSizes = [
             TransportConfig.bleDefaultFragmentSize,

@@ -465,6 +465,63 @@ struct PrivateMediaEndToEndTests {
     }
 
     @Test
+    func nearbyControlRequiresCurrentCapabilityIdentityAndLiveEgress() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let alice = makeService(baseDirectory: root.appendingPathComponent("alice"))
+        let bob = makeService(baseDirectory: root.appendingPathComponent("bob"))
+        let key = bob.noiseStaticPublicKeyData()
+        let fullID = PeerID(hexData: key)
+        let control = NearbyFileControl.accepted(UUID())
+        alice._test_seedConnectedPeer(bob.myPeerID, nickname: "Bob", capabilities: .nearbyFileTransfer, noisePublicKey: key)
+
+        // A public capability must neither send the control nor queue it for a handshake.
+        #expect(!alice.sendNearbyFileControl(control, to: fullID))
+        #expect(alice._test_pendingTypedPayloadCount(for: bob.myPeerID) == 0)
+        let proofs = try await establishSessionCapturingPeerState(alice: alice, bob: bob)
+        #expect(alice.nearbyFileSession(for: bob.myPeerID) == nil)
+        alice._test_handlePacket(proofs.bob, fromPeerID: bob.myPeerID)
+        await alice._test_drainNoiseMessagePipeline()
+        let session = try #require(alice.nearbyFileSession(for: fullID))
+        #expect(session.proof.noisePublicKey == key)
+        #expect(alice.nearbyFileSession(for: bob.myPeerID)?.proof.sessionGeneration == session.proof.sessionGeneration)
+        #expect(alice.nearbyFileSession(for: PeerID(str: "nostr_\(fullID.id)")) == nil)
+
+        let tap = PacketTap()
+        alice._test_onOutboundPacket = tap.record
+        let spooled = alice.onEngine { alice.pendingDirectedRelays.count }
+        // The radio is absent. Even with valid keys a send is not reported as
+        // successful and its ciphertext is not parked for a subsequent link.
+        #expect(!alice.sendNearbyFileControl(control, to: fullID))
+        #expect(alice.onEngine { alice.pendingDirectedRelays.count } == spooled)
+        let packet = try #require(tap.snapshot().first)
+        #expect(packet.type == MessageType.noiseEncrypted.rawValue)
+        #expect(packet.recipientID == bob.myPeerID.routingData)
+        let plain = try bob.noiseService.decrypt(packet.payload, from: alice.myPeerID)
+        #expect(plain.first == NoisePayloadType.nearbyFileControl.rawValue)
+        #expect(NearbyFileControl(data: plain.dropFirst()) == control)
+
+        alice._test_seedConnectedPeer(bob.myPeerID, nickname: "Rebound", noisePublicKey: alice.noiseStaticPublicKeyData())
+        #expect(alice.nearbyFileSession(for: fullID) == nil)
+        alice._test_seedConnectedPeer(bob.myPeerID, nickname: "Bob", noisePublicKey: key)
+        alice.identityManager.setBlocked(key.sha256Fingerprint(), isBlocked: true)
+        #expect(!alice.sendNearbyFileControl(control, to: fullID))
+        alice.identityManager.setBlocked(key.sha256Fingerprint(), isBlocked: false)
+        alice.setPanicSuspended(true)
+        #expect(!alice.sendNearbyFileControl(control, to: fullID))
+        alice.setPanicSuspended(false)
+
+        // A capability update on the same encrypted session can revoke support.
+        let unsupported = try authenticatedPeerStatePacket(from: bob, to: alice, capabilities: .privateMedia)
+        alice._test_handlePacket(unsupported, fromPeerID: bob.myPeerID)
+        await alice._test_drainNoiseMessagePipeline()
+        #expect(alice.nearbyFileSession(for: fullID) == nil)
+        alice.onEngine { alice.clearNoiseSession(for: bob.myPeerID) }
+        #expect(!alice.sendNearbyFileControl(control, to: fullID))
+        #expect(alice._test_pendingTypedPayloadCount(for: bob.myPeerID) == 0)
+    }
+
+    @Test
     func receiptRetryRechecksBit9AtDeferredTransportBoundary() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent(

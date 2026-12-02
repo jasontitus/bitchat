@@ -26,6 +26,7 @@ struct BLENoisePacketHandlerTests {
         var decryptCalls: [(payload: Data, peerID: PeerID)] = []
         var clearedSessions: [PeerID] = []
         var authenticatedPeerStates: [(peerID: PeerID, payload: Data, generation: UUID)] = []
+        var nearbyControls: [(peer: PeerID, control: NearbyFileControl, generation: UUID)] = []
         var deliveries: [(peerID: PeerID, type: NoisePayloadType, payload: Data, timestamp: Date)] = []
         /// Ordered side-effect log to assert recovery sequencing.
         var events: [String] = []
@@ -64,7 +65,7 @@ struct BLENoisePacketHandlerTests {
                 recorder.initiatedHandshakes.append(peerID)
                 recorder.events.append("initiateHandshake")
             },
-            broadcastPacket: { packet in
+            sendHandshakeResponse: { packet, _ in
                 recorder.broadcastPackets.append(packet)
             },
             updatePeerLastSeen: { peerID in
@@ -84,6 +85,7 @@ struct BLENoisePacketHandlerTests {
             handleAuthenticatedPeerState: { peerID, payload, generation in
                 recorder.authenticatedPeerStates.append((peerID, payload, generation))
             },
+            handleNearbyFileControl: { recorder.nearbyControls.append(($0, $1, $2)) },
             deliverNoisePayload: { peerID, type, payload, timestamp in
                 recorder.deliveries.append((peerID, type, payload, timestamp))
             }
@@ -123,7 +125,7 @@ struct BLENoisePacketHandlerTests {
                 initiateHandshake: { peerID in
                     recorder.initiatedHandshakes.append(peerID)
                 },
-                broadcastPacket: { packet in
+                sendHandshakeResponse: { packet, _ in
                     recorder.broadcastPackets.append(packet)
                 },
                 updatePeerLastSeen: { peerID in
@@ -155,6 +157,7 @@ struct BLENoisePacketHandlerTests {
                         (peerID, payload, generation)
                     )
                 },
+                handleNearbyFileControl: { recorder.nearbyControls.append(($0, $1, $2)) },
                 deliverNoisePayload: { peerID, type, payload, timestamp in
                     recorder.deliveries.append(
                         (peerID, type, payload, timestamp)
@@ -407,6 +410,50 @@ struct BLENoisePacketHandlerTests {
         #expect(recorder.authenticatedPeerStates.first?.peerID == remotePeerID)
         #expect(recorder.authenticatedPeerStates.first?.payload == Data([0x01, 0x02, 0x03]))
         #expect(recorder.authenticatedPeerStates.first?.generation == recorder.sessionGeneration)
+        #expect(recorder.deliveries.isEmpty)
+    }
+
+    @Test
+    func nearbyControlRequiresValidPayloadAndNeverReachesChatDispatch() throws {
+        let recorder = Recorder()
+        let handler = makeHandler(recorder: recorder)
+        let packet = makeEncryptedPacket(recipientID: Data(hexString: localPeerID.id))
+        let control = NearbyFileControl.accepted(UUID())
+        var typed = Data([NoisePayloadType.nearbyFileControl.rawValue])
+        typed.append(try control.encode())
+        recorder.decryptResult = .success(typed)
+        handler.handleEncrypted(packet, from: remotePeerID)
+        typed.append(0) // Trailing data is not another command.
+        recorder.decryptResult = .success(typed)
+        handler.handleEncrypted(packet, from: remotePeerID)
+
+        #expect(recorder.nearbyControls.count == 1)
+        #expect(recorder.nearbyControls.first?.peer == remotePeerID)
+        #expect(recorder.nearbyControls.first?.control == control)
+        #expect(recorder.nearbyControls.first?.generation == recorder.sessionGeneration)
+        #expect(recorder.deliveries.isEmpty)
+    }
+
+    @Test func fileChunksCannotBeDeliveredThroughOrdinaryMeshIngress() throws {
+        let id = UUID()
+        let controls: [NearbyFileControl] = [.readChunk(id, 0), .chunk(id, 0, Data(repeating: 7, count: 2048))]
+        let recorder = Recorder()
+        let pair = try establishedServices()
+        let handler = makeServiceBackedHandler(service: pair.receiver, localPeerID: pair.receiverPeerID,
+                                               recorder: recorder, transportGenerationIsReady: { _ in true })
+        for control in controls {
+            let plaintext = try NoisePayload(type: .nearbyFileControl, data: control.encode()).encode()
+            for direct in [false, true] {
+                // Every attempted delivery needs its own nonce; Noise rejects replays.
+                let ciphertext = try pair.sender.encrypt(plaintext, for: pair.receiverPeerID)
+                let packet = BitchatPacket(type: MessageType.noiseEncrypted.rawValue,
+                                           senderID: try #require(Data(hexString: pair.senderPeerID.id)),
+                                           recipientID: Data(hexString: pair.receiverPeerID.id), timestamp: 1_000,
+                                           payload: ciphertext, signature: nil, ttl: 0)
+                handler.handleEncrypted(packet, from: pair.senderPeerID, directNoiseIngress: direct)
+            }
+        }
+        #expect(recorder.nearbyControls.map(\.control) == controls)
         #expect(recorder.deliveries.isEmpty)
     }
 

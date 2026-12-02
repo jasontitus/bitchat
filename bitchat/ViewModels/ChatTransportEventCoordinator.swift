@@ -500,11 +500,9 @@ private extension ChatTransportEventCoordinator {
         case .voiceFrame:
             context.handleVoiceFramePayload(from: peerID, payload: payload, timestamp: timestamp)
 
-        case .privateFile, .authenticatedPeerState:
-            // BLEService validates and persists decrypted private files before
-            // emitting a normal `.messageReceived` event, and consumes peer
-            // state inside the transport. Neither payload crosses this
-            // UI-facing typed-payload fallback.
+        case .privateFile, .authenticatedPeerState, .nearbyFileControl:
+            // BLE handles these inside the transport. Never dispatch them
+            // from a generic chat event (which lacks a Noise generation).
             break
 
         case .nostrRouteExchange:

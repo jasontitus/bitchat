@@ -207,10 +207,10 @@ extension BLEService {
         return true
     }
 
-    func handleNoiseHandshake(_ packet: BitchatPacket, from peerID: PeerID) {
+    func handleNoiseHandshake(_ packet: BitchatPacket, from peerID: PeerID, directIngress: BLEIngressLinkID?) {
         let result = noisePacketHandler.handleHandshakeWithResult(
             packet,
-            from: peerID
+            from: peerID, directIngress: directIngress
         )
         // An inbound message 1 quarantines the old transport receive-only.
         // Keep its generation-bound BLE state intact: the manager's new
@@ -218,13 +218,9 @@ extension BLEService {
         // a rollback can become ready again without repeating capability
         // proof or announce side effects. Only the exact handshake candidate's
         // authenticated completion may promote the physical ingress link.
-        if result.didEstablishAuthenticatedSession {
-            markNoiseAuthenticatedIngressLink(for: packet, peerID: peerID)
+        if result.didEstablishAuthenticatedSession, let link = directIngress, linkBindings.boundPeer(for: link) == peerID {
+            linkAuth.markAuthenticated(link, owner: peerID)
         }
-    }
-
-    func handleNoiseEncrypted(_ packet: BitchatPacket, from peerID: PeerID) {
-        noisePacketHandler.handleEncrypted(packet, from: peerID)
     }
 
     /// Builds the Noise packet handler environment. All queue hops and
@@ -263,8 +259,13 @@ extension BLEService {
             initiateHandshake: { [weak self] peerID in
                 self?.initiateNoiseHandshake(with: peerID)
             },
-            broadcastPacket: { [weak self] packet in
-                self?.broadcastPacket(packet)
+            sendHandshakeResponse: { [weak self] response, authenticatedIngress in
+                guard let self else { return }
+                // On dual-role pairs ordinary sends on each phone prefer
+                // opposite physical links. Return XX message 3 on message 2's
+                // authenticated ingress so both endpoints prove the SAME link.
+                if let link = authenticatedIngress, self.replyOnHandshakeIngress(response, link: link) { return }
+                self.broadcastPacket(response)
             },
             updatePeerLastSeen: { [weak self] peerID in
                 self?.updatePeerLastSeen(peerID)
@@ -297,6 +298,9 @@ extension BLEService {
                     from: peerID,
                     sessionGeneration: generation
                 )
+            },
+            handleNearbyFileControl: { [weak self] peerID, control, generation in
+                self?.handleNearbyFileControl(control, from: peerID, generation: generation)
             },
             deliverNoisePayload: { [weak self] peerID, type, payload, timestamp in
                 if type == .privateFile {

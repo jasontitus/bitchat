@@ -1068,6 +1068,7 @@ final class ChatViewModel: ObservableObject, SynchronousMessageTransportEventDel
             return
         }
         if blocked {
+            NearbyFileTransfers.shared.cancel(for: peerID)
             nostrPeerRouteStore.removeRoute(forFingerprint: fingerprint)
         }
         syncDirectNostrRoutes()

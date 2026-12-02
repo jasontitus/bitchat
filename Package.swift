@@ -50,6 +50,8 @@ let package = Package(
                 "Resources/Globe"
             ],
             resources: [
+                .copy("Resources/LocalSwarm-LICENSE.txt"),
+                .copy("Resources/LocalSwarm-NOTICE.txt"),
                 .process("Localizable.xcstrings")
             ],
             swiftSettings: [

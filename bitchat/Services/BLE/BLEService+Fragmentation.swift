@@ -15,6 +15,7 @@ extension BLEService {
         transferId: String? = nil,
         requireDirectPeerLink: Bool = false,
         requireNoiseAuthenticatedPeerLink: Bool = false,
+        requireImmediateAdmission: Bool = false,
         requiresPrivateMediaAdmission: Bool = false
     ) -> Bool {
         let request = BLEOutboundFragmentTransferRequest(
@@ -24,7 +25,8 @@ extension BLEService {
             directedPeer: directedOnlyPeer,
             transferId: transferId,
             requireDirectPeerLink: requireDirectPeerLink,
-            requireNoiseAuthenticatedPeerLink: requireNoiseAuthenticatedPeerLink
+            requireNoiseAuthenticatedPeerLink: requireNoiseAuthenticatedPeerLink,
+            requireImmediateAdmission: requireImmediateAdmission
         )
 
         let result: BLEOutboundFragmentTransferScheduler.SubmitResult? = onEngine {
@@ -165,12 +167,14 @@ extension BLEService {
 
         let sendFragment: (BitchatPacket) -> Bool = { [weak self] fragmentPacket in
             guard let self else { return false }
-            if request.requireDirectPeerLink, let directedPeer = request.directedPeer {
+            if request.requireImmediateAdmission {
+                guard let directedPeer = request.directedPeer else { return false }
                 return self.sendPacketDirected(
                     fragmentPacket,
                     to: directedPeer,
-                    requireDirectPeerLink: true,
-                    requireNoiseAuthenticatedPeerLink: request.requireNoiseAuthenticatedPeerLink
+                    requireDirectPeerLink: request.requireDirectPeerLink,
+                    requireNoiseAuthenticatedPeerLink: request.requireNoiseAuthenticatedPeerLink,
+                    requireImmediateAdmission: true
                 )
             }
             if let route = request.packet.route, !route.isEmpty, let nextHop = request.directedPeer {
@@ -180,12 +184,10 @@ extension BLEService {
             return true
         }
 
-        // Strict courier handoff is transactional at the fragment-admission
-        // boundary: every fragment must enter the intended authenticated
-        // link or its bounded retry queue before the durable owner may commit.
-        // A partial train is harmlessly abandoned and the envelope stays
-        // retryable with a fresh fragment ID on the next encounter.
-        if request.requireDirectPeerLink {
+        // A live handoff (courier or ephemeral control) commits only after
+        // every fragment enters a selected physical link or its bounded
+        // backpressure queue. Never schedule the remaining fragments later.
+        if request.requireImmediateAdmission {
             let admitted = plan.fragmentPackets.allSatisfy { fragmentPacket in
                 guard sendFragment(fragmentPacket) else { return false }
                 if let transferId = transferIdentifier {
@@ -290,13 +292,10 @@ extension BLEService {
         }
     }
     
-    func handleFragment(_ packet: BitchatPacket, from peerID: PeerID, receivedFrom: PeerID? = nil) -> Bool {
-        if DispatchQueue.getSpecific(key: messageQueueKey) != nil {
-            return fragmentHandler.handle(packet, from: peerID, receivedFrom: receivedFrom)
-        } else {
-            return onEngine {
-                fragmentHandler.handle(packet, from: peerID, receivedFrom: receivedFrom)
-            }
+    func handleFragment(_ packet: BitchatPacket, from peerID: PeerID, receivedFrom: PeerID? = nil,
+                        directNoiseIngress: BLEIngressLinkID? = nil) -> Bool {
+        onEngine {
+            fragmentHandler.handle(packet, from: peerID, receivedFrom: receivedFrom, directNoiseIngress: directNoiseIngress)
         }
     }
 
@@ -321,8 +320,8 @@ extension BLEService {
             isAcceptedIngressPayload: { [weak self] packet, innerSender in
                 self?.isAcceptedIngressPayload(packet, from: innerSender) ?? false
             },
-            processReassembledPacket: { [weak self] packet, peerID in
-                self?.handleReceivedPacket(packet, from: peerID)
+            processReassembledPacket: { [weak self] packet, peerID, directNoise in
+                self?.handleReceivedPacket(packet, from: peerID, directNoiseIngress: directNoise)
             }
         )
     }

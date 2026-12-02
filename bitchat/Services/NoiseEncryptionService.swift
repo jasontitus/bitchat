@@ -682,7 +682,7 @@ final class NoiseEncryptionService {
     // MARK: - Encryption/Decryption
     
     /// Encrypt data for a specific peer
-    func encrypt(_ data: Data, for peerID: PeerID) throws -> Data {
+    func encrypt(_ data: Data, for peerID: PeerID, expectedSessionGeneration: UUID? = nil) throws -> Data {
         // Validate message size
         guard NoiseSecurityValidator.validateMessageSize(data) else {
             throw NoiseSecurityError.messageTooLarge
@@ -691,6 +691,12 @@ final class NoiseEncryptionService {
         // Check rate limit
         guard rateLimiter.allowMessage(from: peerID) else {
             throw NoiseSecurityError.rateLimitExceeded
+        }
+
+        if let expectedSessionGeneration {
+            // Test generation and encrypt under the same session-manager lock;
+            // an expired capability must never start or wait for a handshake.
+            return try sessionManager.encrypt(data, for: peerID, expectedSessionGeneration: expectedSessionGeneration)
         }
         
         // Check if we have an established session
@@ -804,11 +810,13 @@ final class NoiseEncryptionService {
     func withCurrentSessionGeneration<Result>(
         for peerID: PeerID,
         expected: UUID,
+        matchingRemoteStaticKey: Data? = nil,
         _ body: () -> Result
     ) -> Result? {
         sessionManager.withCurrentSessionGeneration(
             for: peerID,
             expected: expected,
+            matchingRemoteStaticKey: matchingRemoteStaticKey,
             body
         )
     }

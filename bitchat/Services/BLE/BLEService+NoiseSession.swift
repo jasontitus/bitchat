@@ -9,16 +9,6 @@ extension BLEService {
         linkBindings.links(to: peerID)
     }
 
-    /// Marks the exact physical ingress link that completed a fresh Noise
-    /// handshake. An old session keyed only by peer ID is insufficient: a
-    /// replayed announce can rebind an attacker's link to that ID.
-    /// Engine-confined.
-    func markNoiseAuthenticatedIngressLink(for packet: BitchatPacket, peerID: PeerID) {
-        guard let link = ingressLinks.link(for: packet) else { return }
-        guard linkBindings.boundPeer(for: link) == peerID else { return }
-        linkAuth.markAuthenticated(link, owner: peerID)
-    }
-
     func isNoiseAuthenticatedIngressLink(for packet: BitchatPacket, peerID: PeerID) -> Bool {
         guard let link = ingressLinks.link(for: packet) else { return false }
         return linkAuth.isAuthenticated(link, for: peerID) && linkBindings.boundPeer(for: link) == peerID
@@ -346,6 +336,7 @@ extension BLEService {
         guard let application = noiseService.withCurrentSessionGeneration(
             for: normalizedPeerID,
             expected: generation,
+            matchingRemoteStaticKey: publicKey,
             {
                 () -> (accepted: Bool, completions: [@MainActor (PrivateMediaSendPolicy) -> Void]) in
                 guard privateMediaSessions.currentGeneration(for: normalizedPeerID) == generation else {
@@ -371,6 +362,7 @@ extension BLEService {
                 guard let completions = privateMediaSessions.applyAuthenticatedPeerState(
                     for: normalizedPeerID,
                     fingerprint: fingerprint,
+                    noisePublicKey: publicKey,
                     generation: generation,
                     capabilities: state.capabilities
                 ) else {
@@ -442,6 +434,9 @@ extension BLEService {
         initiateOnlyIfReachable: Bool,
         logLabel: String
     ) {
+        // Bearer controls must be admitted synchronously on their proven
+        // generation. Never retain one in the generic pre-handshake queue.
+        guard typedPayload.first != NoisePayloadType.nearbyFileControl.rawValue else { return }
         // Hop like sendMessage: callers are often on the main actor, and the
         // send path sync-waits on bleQueue for link state.
         if DispatchQueue.getSpecific(key: messageQueueKey) == nil {
@@ -503,7 +498,8 @@ extension BLEService {
     func makeEncryptedNoisePacket(
         _ typedPayload: Data,
         to peerID: PeerID,
-        requiresAuthenticatedPrivateMediaReceipts: Bool = false
+        requiresAuthenticatedPrivateMediaReceipts: Bool = false,
+        nearbyFileGeneration: UUID? = nil
     ) throws -> BitchatPacket {
         let encrypted: Data
         let isPrivateFile = NoisePayloadType.isPrivateFile(rawValue: typedPayload.first)
@@ -520,6 +516,9 @@ extension BLEService {
                 for: peerID,
                 sessionGeneration: provenGeneration
             )
+        } else if typedPayload.first == NoisePayloadType.nearbyFileControl.rawValue {
+            guard let nearbyFileGeneration else { throw NoiseEncryptionError.sessionNotEstablished }
+            encrypted = try noiseService.encrypt(typedPayload, for: peerID, expectedSessionGeneration: nearbyFileGeneration)
         } else {
             encrypted = try noiseService.encrypt(typedPayload, for: peerID)
         }

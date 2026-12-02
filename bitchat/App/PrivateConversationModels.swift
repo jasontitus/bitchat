@@ -538,6 +538,7 @@ final class PrivateConversationModel {
     }
 
     func clearHistory(for peerID: PeerID) {
+        NearbyFileTransfers.shared.cancel(for: peerID)
         conversations.clear(.directPeer(peerID))
         chatViewModel.flushPersistedPrivateHistorySynchronously()
         settingsRevision &+= 1

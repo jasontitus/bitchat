@@ -18,7 +18,7 @@ struct BLEFragmentHandlerEnvironment {
     /// Ingress acceptance check for the reassembled inner packet.
     let isAcceptedIngressPayload: (_ packet: BitchatPacket, _ innerSender: PeerID) -> Bool
     /// Re-enters the receive pipeline with the reassembled packet (TTL already zeroed).
-    let processReassembledPacket: (_ packet: BitchatPacket, _ from: PeerID) -> Void
+    let processReassembledPacket: (_ packet: BitchatPacket, _ from: PeerID, _ directNoiseIngress: BLEIngressLinkID?) -> Void
 }
 
 /// Orchestrates inbound fragments: self-fragment suppression, gossip tracking,
@@ -32,10 +32,12 @@ final class BLEFragmentHandler {
     }
 
     @discardableResult
-    func handle(_ packet: BitchatPacket, from peerID: PeerID, receivedFrom: PeerID? = nil) -> Bool {
+    func handle(_ packet: BitchatPacket, from peerID: PeerID, receivedFrom: PeerID? = nil,
+                directNoiseIngress: BLEIngressLinkID? = nil) -> Bool {
         let env = environment
         let rsrResponder = packet.isRSR ? (receivedFrom ?? peerID) : nil
-        guard let header = BLEFragmentHeader(packet: packet, rsrResponder: rsrResponder) else { return false }
+        guard var header = BLEFragmentHeader(packet: packet, rsrResponder: rsrResponder) else { return false }
+        header.directNoiseIngress = directNoiseIngress
 
         let isRequestSync = header.originalType == MessageType.requestSync.rawValue
 
@@ -112,8 +114,15 @@ final class BLEFragmentHandler {
                     return false
                 } else {
                     SecureLogger.debug("✅ Reassembled packet id=\(completedHeader.idLogString) type=\(BLEService.packetTypeLabel(originalPacket.type)) bytes=\(reassembled.count)", category: .ble)
+                    // Reassembly normally erases TTL. Only preserve direct
+                    // provenance when EVERY fragment had it and the original
+                    // envelope addressed the same peers without a relay.
+                    let sameEnvelope = originalPacket.ttl == packet.ttl && !originalPacket.isRSR
+                        && originalPacket.route?.isEmpty != false && originalPacket.senderID == packet.senderID
+                        && originalPacket.recipientID == packet.recipientID
+                    let directNoise = sameEnvelope ? completedHeader.directNoiseIngress : nil
                     originalPacket.ttl = 0
-                    env.processReassembledPacket(originalPacket, receivedFrom ?? peerID)
+                    env.processReassembledPacket(originalPacket, receivedFrom ?? peerID, directNoise)
                     return true
                 }
             } else {

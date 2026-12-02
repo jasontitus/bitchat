@@ -7,7 +7,11 @@ SWIFT_VERSION = 5.0
 SWIFT_STRICT_CONCURRENCY = targeted
 
 DEVELOPMENT_TEAM = L3N5LHJD5Y
+DEVELOPMENT_TEAM[sdk=iphone*] = A6G8H8NGAM
 CODE_SIGN_STYLE = Automatic
 
 PRODUCT_BUNDLE_IDENTIFIER = chat.bitchat
 APP_GROUP_ID = group.chat.bitchat
+
+IOS_APP_BUNDLE_ID = com.tiltastech.localswarm-bitchat
+APP_GROUP_ID[sdk=iphone*] = group.$(IOS_APP_BUNDLE_ID)

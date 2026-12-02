@@ -248,6 +248,20 @@ final class AppRuntime {
             onPanicWipe: { sharedContentImportModel.discardAll() }
         )
         let chatViewModel = self.chatViewModel
+        NearbyFileChannel.bind { [weak chatViewModel] in
+            guard let chatViewModel, chatViewModel.networkActivationAllowed else { return nil }
+            return chatViewModel.meshService
+        }
+        NearbyFileTransfers.shared.onOffer = { [weak chatViewModel] peer in
+            guard let chatViewModel, chatViewModel.networkActivationAllowed else { return }
+            let hint = "Offered a nearby file."
+            let conversation = peer.toShort()
+            chatViewModel.addLocalPrivateSystemMessage(hint, to: conversation)
+            if chatViewModel.selectedPrivateChatPeer?.toShort() != conversation || !chatViewModel.isAppActive {
+                chatViewModel.markPrivateChatUnread(conversation)
+                chatViewModel.notifyPrivateMessage(from: chatViewModel.nicknameForPeer(conversation), message: hint, peerID: conversation)
+            }
+        }
         self.boardAlertsModel = BoardAlertsModel(
             arrivals: dependencies.boardArrivals(),
             wipes: dependencies.boardWipes(),
@@ -432,6 +446,7 @@ final class AppRuntime {
             didEnterBackground = true
 
         case .active:
+            if didEnterBackground { NearbyFileTransfers.shared.refreshConnectivity() }
             chatViewModel.setAppActive(true)
             // Always restore foreground state and BLE mesh before checking the
             // internet activation gate: returning from background while offline
@@ -496,6 +511,7 @@ final class AppRuntime {
     #endif
 
     func applicationWillTerminate() {
+        NearbyFileTransfers.shared.reset()
         foregroundTorReconnectTask?.cancel()
         foregroundTorReconnectTask = nil
         chatViewModel.flushPersistedPrivateHistorySynchronously()

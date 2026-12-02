@@ -27,7 +27,7 @@ struct PeerCapabilitiesTests {
                 == Data([0x00, 0x04])
         )
 
-        let high = PeerCapabilities(rawValue: 1 << 11)
+        let high = PeerCapabilities.nearbyFileTransfer
         #expect(high.encoded() == Data([0x00, 0x08]))
 
         let all: PeerCapabilities = [
@@ -40,7 +40,8 @@ struct PeerCapabilitiesTests {
             .meshDiagnostics,
             .privateMedia,
             .privateMediaReceipts,
-            .nonDestructiveNoiseReplacement
+            .nonDestructiveNoiseReplacement,
+            .nearbyFileTransfer
         ]
         #expect(PeerCapabilities(encoded: all.encoded()) == all)
         #expect(PeerCapabilities(encoded: high.encoded()) == high)

@@ -54,6 +54,7 @@ extension ChatViewModel {
         // handles before clearing state or removing the media directory.
         outgoingCoordinator.resetForPanic()
         publicMessagePipeline.reset()
+        NearbyFileTransfers.shared.reset()
         mediaTransferCoordinator.resetForPanic()
         liveVoiceCoordinator.resetForPanic()
         privateChatClearGeneration &+= 1
@@ -275,6 +276,7 @@ extension ChatViewModel {
         let panicCompleted: Bool
         do {
             try panicRecoveryOperations.wipeMedia(recoveryIntent)
+            try NearbyFileTransfers.shared.wipeStorage()
             if keychainWipeCompleted {
                 try panicRecoveryOperations.complete()
                 panicCompleted = true

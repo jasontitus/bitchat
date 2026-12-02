@@ -94,6 +94,8 @@ enum NoisePayloadType: UInt8 {
     // Noise session once both sides have exchanged a 1:1 DM (mutual consent),
     // enabling seamless mesh ↔ Nostr 1:1 DM handoff without manual starring.
     case nostrRouteExchange = 0x22
+    // Ephemeral nearby transfer controls; consumed only by a proven BLE Noise session.
+    case nearbyFileControl = 0x23
     // Verification (QR-based OOB binding)
     case verifyChallenge = 0x10     // Verification challenge
     case verifyResponse  = 0x11     // Verification response
@@ -125,6 +127,7 @@ enum NoisePayloadType: UInt8 {
         case .privateFile: return "privateFile"
         case .authenticatedPeerState: return "authenticatedPeerState"
         case .nostrRouteExchange: return "nostrRouteExchange"
+        case .nearbyFileControl: return "nearbyFileControl"
         case .verifyChallenge: return "verifyChallenge"
         case .verifyResponse: return "verifyResponse"
         case .vouch: return "vouch"

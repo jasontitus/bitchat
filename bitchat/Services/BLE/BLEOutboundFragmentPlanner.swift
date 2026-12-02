@@ -63,8 +63,9 @@ enum BLEOutboundFragmentPlanner {
 
         let fullCount = fullData.count
         let chunkSize = sizing.chunkSize
-        guard fullCount > 0 else { return nil }
+        guard fullCount > 0, chunkSize > 0 else { return nil }
         let totalFragments = (fullCount + chunkSize - 1) / chunkSize
+        guard totalFragments <= BLEFragmentHeader.maxFragments else { return nil }
 
         // Source-routed packets must preserve their final recipientID on every
         // fragment (SOURCE_ROUTING.md §5) even when `directedPeer` names an
@@ -132,6 +133,7 @@ enum BLEOutboundFragmentPlanner {
             defaultChunkSize: defaultChunkSize,
             bleMaxMTU: bleMaxMTU
         )
+        guard sizing.chunkSize > 0 else { return false }
         let totalFragments = (fullData.count + sizing.chunkSize - 1) / sizing.chunkSize
         return totalFragments <= privateMediaV1MaxFragments
     }
@@ -154,7 +156,7 @@ enum BLEOutboundFragmentPlanner {
 
         return (
             fragmentVersion: fragmentVersion,
-            chunkSize: max(minimumChunkSize, requestedMaxChunk ?? calculatedChunk)
+            chunkSize: requestedMaxChunk ?? max(minimumChunkSize, calculatedChunk)
         )
     }
 

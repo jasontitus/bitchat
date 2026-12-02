@@ -54,13 +54,13 @@ struct BLEPrivateMediaSessionStoreTests {
         // A proof bound to a superseded generation must not classify the
         // replacement session.
         let stale = store.applyAuthenticatedPeerState(
-            for: peer, fingerprint: fingerprint, generation: UUID(),
+            for: peer, fingerprint: fingerprint, noisePublicKey: Data(repeating: 1, count: 32), generation: UUID(),
             capabilities: [.privateMedia]
         )
         #expect(stale == nil)
 
         let released = store.applyAuthenticatedPeerState(
-            for: peer, fingerprint: fingerprint, generation: generation,
+            for: peer, fingerprint: fingerprint, noisePublicKey: Data(repeating: 1, count: 32), generation: generation,
             capabilities: [.privateMedia]
         )
         #expect(released?.count == 1)
